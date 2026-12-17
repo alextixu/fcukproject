@@ -14,16 +14,31 @@ from matplotlib.patches import FancyBboxPatch, FancyArrowPatch, Ellipse, Rectang
 from matplotlib.path import Path
 
 OUT = sys.argv[1]
-for f in font_manager.findSystemFonts():
-    if "wqy-zenhei" in f.lower():
-        font_manager.fontManager.addfont(f)
-plt.rcParams["font.family"] = ["WenQuanYi Zen Hei"]
+NAME = sys.argv[2] if len(sys.argv) > 2 else "f_arch_v2.png"
+KAI = len(sys.argv) > 3 and sys.argv[3] == "kai"   # 第 3 個參數 kai:中文標楷體 + 英數 Times New Roman(簡報 v7 的風格)
+ARG4 = sys.argv[4] if len(sys.argv) > 4 else ""
+MODEL = ARG4 in ("model", "model-ae", "model-ae-nograde")  # 第 4 個參數 model:只畫模型的架構(D 管線不含網頁與使用者)
+AE_JUDGE = ARG4 in ("model-ae", "model-ae-nograde")         # model-ae:D 的「打分數」改名「AE + OC-SVM 判斷」(兩行)
+NOGRADE = ARG4 == "model-ae-nograde"                         # 再拿掉「5 天後對答案」:D 到「判斷存檔」為止
+NAMES = {f.name for f in font_manager.fontManager.ttflist}
+if KAI:
+    assert {"DFKai-SB", "Times New Roman"} <= NAMES, "缺標楷體或 Times New Roman"
+    JH = False                                   # 標楷體沒有粗體字面,粗體用描邊模擬
+    plt.rcParams["font.family"] = ["Times New Roman", "DFKai-SB"]
+else:
+    # 有微軟正黑體(Windows)就用它,粗體用字型本身的粗體;沒有才用 Linux 的文泉驛正黑(沒有粗體,用描邊模擬)
+    JH = "Microsoft JhengHei" in NAMES
+    if not JH:
+        for f in font_manager.findSystemFonts():
+            if "wqy-zenhei" in f.lower():
+                font_manager.fontManager.addfont(f)
+    plt.rcParams["font.family"] = ["Microsoft JhengHei" if JH else "WenQuanYi Zen Hei"]
 
 W, H = 12.15, 5.6
 INK, MUTED = "#22303A", "#5B6670"
 FILL = {"proc": "#FCE3D3", "io": "#FFF2C2", "svc": "#D9F0DC", "model": "#ECEEF0"}
 HI, LO = "#E8622C", "#2A6FD6"
-FS_MOD, FS_TITLE, FS_LAB = 13, 17, 11
+FS_MOD, FS_TITLE, FS_LAB = 15, 18, 14
 BOLD = [pe.withStroke(linewidth=0.55, foreground=INK)]
 
 fig = plt.figure(figsize=(W, H))
@@ -33,9 +48,12 @@ BOXES = {}                                   # 名稱 → (x0, y0, x1, y1),最�
 
 
 def text(x, y, s, size=FS_MOD, bold=True, color=INK, ha="center", va="center", z=6):
-    t = ax.text(x, y, s, fontsize=size, color=color, ha=ha, va=va, zorder=z, linespacing=1.25)
-    if bold:
-        t.set_path_effects([pe.withStroke(linewidth=0.5, foreground=color)])
+    t = ax.text(x, y, s, fontsize=size, color=color, ha=ha, va=va, zorder=z, linespacing=1.15 if JH else 1.25,
+                fontweight="bold" if (bold and (JH or KAI)) else "normal")
+    if not JH:
+        w = (0.6 if bold else 0.25) if KAI else (0.5 if bold else 0)   # 標楷體筆畫細,細字也描一點邊
+        if w:
+            t.set_path_effects([pe.withStroke(linewidth=w, foreground=color)])
     return t
 
 
@@ -45,13 +63,13 @@ def pipeline(x0, y0, x1, y1, title):
     text((x0 + x1) / 2, y1 - 0.27, title, size=FS_TITLE)
 
 
-def mod(name, cx, cy, w, h, label, kind, edge=INK, lw=1.0, sub=None):
+def mod(name, cx, cy, w, h, label, kind, edge=INK, lw=1.0, sub=None, sub_size=None):
     x0, y0 = cx - w / 2, cy - h / 2
     ax.add_patch(FancyBboxPatch((x0, y0), w, h, boxstyle="round,pad=0,rounding_size=0.07",
                                 fc=FILL[kind], ec=edge, lw=lw, zorder=3))
     if sub:
-        text(cx, cy + 0.11, label)
-        text(cx, cy - 0.15, sub, size=FS_LAB, bold=False, color=MUTED)
+        text(cx, cy + 0.12, label)
+        text(cx, cy - 0.15, sub, size=sub_size or FS_LAB, bold=False, color=MUTED)
     else:
         text(cx, cy, label)
     BOXES[name] = (x0, y0, x0 + w, y0 + h)
@@ -61,7 +79,7 @@ def mod(name, cx, cy, w, h, label, kind, edge=INK, lw=1.0, sub=None):
 def diamond(name, cx, cy, w, h, label):
     ax.add_patch(Polygon([(cx - w / 2, cy), (cx, cy + h / 2), (cx + w / 2, cy), (cx, cy - h / 2)], closed=True,
                          fc=FILL["svc"], ec=INK, lw=1.0, zorder=3))
-    text(cx, cy, label, size=FS_LAB + 1)
+    text(cx, cy, label, size=FS_LAB)
     BOXES[name] = (cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2)
 
 
@@ -113,8 +131,8 @@ def route(pts, dashed=False, dot=True, both=False, color=INK, r=0.09):
     SEGS.extend(zip(pts[:-1], pts[1:]))
 
 
-def label(x, y, s, ha="center", va="bottom"):
-    t = text(x, y, s, size=FS_LAB, bold=False, color=MUTED, ha=ha, va=va, z=7)
+def label(x, y, s, ha="center", va="bottom", size=FS_LAB):
+    t = text(x, y, s, size=size, bold=False, color=MUTED, ha=ha, va=va, z=7)
     t.set_bbox(dict(fc="white", ec="none", pad=1.2))
 
 
@@ -125,58 +143,63 @@ CX1, DX0 = 6.2, 6.55                          # C | D
 pipeline(0.05, TOP0, AX1, TOP1, "A 資料管線")
 pipeline(BX0, TOP0, W - 0.05, TOP1, "B 特徵管線")
 pipeline(0.05, BOT0, CX1, BOT1, "C 訓練管線")
-pipeline(DX0, BOT0, W - 0.05, BOT1, "D 判斷與服務管線")
+pipeline(DX0, BOT0, W - 0.05, BOT1, "D 判斷管線" if MODEL else "D 判斷與服務管線")
 
 # ═════ A 資料管線 ═════
 ya = 4.72
-mod("yahoo", 0.8, ya, 0.95, 0.56, "Yahoo\n股價", "io")
-mod("update", 2.05, ya, 1.0, 0.56, "每日更新", "proc")
+mod("yahoo", 0.75, ya, 1.0, 0.6, "Yahoo\n股價", "io")
+mod("update", 2.05, ya, 1.1, 0.56, "每日更新", "proc")
 cylinder("kdb", 3.15, ya + 0.02, 0.6, 0.52, "K 線資料庫")
 route([(BOXES["yahoo"][2], ya), (BOXES["update"][0], ya)])
 route([(BOXES["update"][2], ya), (BOXES["kdb"][0], ya)])
 
 # ═════ B 特徵管線 ═════
 yb = 4.72
-mod("k6", 5.5, yb, 1.1, 0.56, "6 根 K 線", "proc")
-diamond("rule", 6.98, yb, 1.62, 0.92, "最近 6 天\n最高 / 最低?")
+xr = 7.05                                     # 菱形中心
+mod("k6", 5.45, yb, 1.05, 0.56, "6 根 K 線", "proc")
+diamond("rule", xr, yb, 1.85, 0.92, "最近 6 天\n最高 / 最低?")
 mod("feat", 9.3, yb, 1.75, 0.56, "29 維型態特徵", "proc")
-mod("flat", 6.98, 3.76, 1.05, 0.38, "非極值", "io")
+mod("flat", xr, 3.76, 1.05, 0.38, "非極值", "io")
 route([(BOXES["kdb"][2], ya), (BOXES["k6"][0], yb)])
 label(3.95, ya + 0.06, "日 K 線")
 route([(BOXES["k6"][2], yb), (BOXES["rule"][0], yb)])
 route([(BOXES["rule"][2], yb), (BOXES["feat"][0], yb)])
 label((BOXES["rule"][2] + BOXES["feat"][0]) / 2, yb + 0.05, "是")
-route([(6.98, BOXES["rule"][1]), (6.98, BOXES["flat"][3])])
-label(7.06, (BOXES["rule"][1] + BOXES["flat"][3]) / 2, "否", ha="left", va="center")
+route([(xr, BOXES["rule"][1]), (xr, BOXES["flat"][3])])
+label(xr + 0.08, (BOXES["rule"][1] + BOXES["flat"][3]) / 2, "否", ha="left", va="center")
 
 # 圖例(B 右側空白處)
-lx, ly, dy = 10.62, 5.12, 0.245
-legend = [("proc", "處理步驟", INK), ("io", "輸入 / 輸出", INK), ("svc", "服務 / 判斷", INK), ("model", "模型", INK),
+lx, ly, dy = 10.42, 5.12, 0.25
+legend = [("proc", "處理步驟", INK), ("io", "輸入 / 輸出", INK), ("svc", "判斷" if MODEL else "服務 / 判斷", INK), ("model", "模型", INK),
           ("white", "高點組", HI), ("white", "低點組", LO)]
 for i, (k, s, ec) in enumerate(legend):
     yy = ly - i * dy
     ax.add_patch(FancyBboxPatch((lx, yy - 0.075), 0.26, 0.15, boxstyle="round,pad=0,rounding_size=0.03",
                                 fc=FILL.get(k, "white"), ec=ec, lw=0.8 if ec == INK else 1.6, zorder=3))
     text(lx + 0.36, yy, s, size=FS_LAB, bold=False, color=MUTED, ha="left")
-ax.plot([lx, lx + 0.26], [ly - 6 * dy] * 2, color=INK, lw=1.2, linestyle=(0, (4, 3)))
-text(lx + 0.36, ly - 6 * dy, "5 天後對答案", size=FS_LAB, bold=False, color=MUTED, ha="left")
+if not NOGRADE:
+    ax.plot([lx, lx + 0.26], [ly - 6 * dy] * 2, color=INK, lw=1.2, linestyle=(0, (4, 3)))
+    text(lx + 0.36, ly - 6 * dy, "5 天後對答案", size=FS_LAB, bold=False, color=MUTED, ha="left")
 
 # ═════ B → C / D:特徵 + 候選 ═════
-yj = 3.15
+yj = 3.1
+xd = 0.75                                     # C「前 4 年資料」中心
 route([(9.3, BOXES["feat"][1]), (9.3, yj)], dot=True)
-route([(9.3, yj), (0.85, yj), (0.85, 1.66)], dot=False)
+route([(9.3, yj), (xd, yj), (xd, 1.68)], dot=False)
 label(3.0, yj + 0.04, "特徵 + 候選(前 4 年,訓練用)")
-route([(9.3, yj), (11.25, yj), (11.25, 2.43)], dot=False)
+xs = (11.1 if AE_JUDGE else 11.2) if MODEL else 11.4   # D 右欄(打分數、高低點、判斷存檔)中心
+D_Y1 = 1.95 if NOGRADE else 2.08              # model-ae 系列 D 第一列的高度
+route([(9.3, yj), (xs, yj), (xs, D_Y1 + 0.31 if AE_JUDGE else 2.43)], dot=False)
 label(10.3, yj + 0.04, "今日特徵 + 候選")
 
 # ═════ C 訓練管線 ═════
 ym, yh, yl = 1.35, 2.05, 0.62
-mod("data4", 0.85, ym, 1.0, 0.62, "前 4 年\n資料", "io")
-mod("label", 2.25, ym, 1.3, 0.62, "標籤", "proc", sub="11 天最高/最低")
+mod("data4", xd, ym, 0.95, 0.66, "前 4 年\n資料", "io")
+mod("label", 2.1, ym, 1.45, 0.66, "標籤", "proc", sub="11 天最高/最低", sub_size=FS_LAB - 1)
 for lane, yy, c in (("h", yh, HI), ("l", yl, LO)):
-    mod("ae" + lane, 3.75, yy, 1.05, 0.56, "AE", "model", edge=c, lw=1.8, sub="29 → 16")
-    mod("oc" + lane, 4.92, yy, 0.92, 0.56, "OC-SVM", "model", edge=c, lw=1.8)
-cylinder("mdb", 5.84, ym + 0.02, 0.52, 0.5, "模型庫")
+    mod("ae" + lane, 3.6, yy, 0.95, 0.6, "AE", "model", edge=c, lw=1.8, sub="29 → 16", sub_size=FS_LAB - 1)
+    mod("oc" + lane, 4.72, yy, 1.12, 0.56, "OC-SVM", "model", edge=c, lw=1.8)
+cylinder("mdb", 5.76, ym + 0.02, 0.5, 0.5, "模型庫")
 route([(BOXES["data4"][2], ym), (BOXES["label"][0], ym)])
 xf = BOXES["label"][2] + 0.16
 route([(BOXES["label"][2], ym), (xf, ym), (xf, yh), (BOXES["aeh"][0], yh)])
@@ -187,30 +210,67 @@ xm = BOXES["och"][2] + 0.1
 route([(BOXES["och"][2], yh), (xm, yh), (xm, ym + 0.12), (BOXES["mdb"][0], ym + 0.12)])
 route([(BOXES["ocl"][2], yl), (xm, yl), (xm, ym - 0.08), (BOXES["mdb"][0], ym - 0.08)])
 
-# ═════ D 判斷與服務管線 ═════
-y1, y2, y3 = 2.15, 1.36, 0.55
-mod("load", 9.55, y1, 1.2, 0.52, "載入模型", "svc")
-mod("score", 11.25, y1, 1.2, 0.52, "打分數", "proc")
-mod("result", 11.25, y2, 1.4, 0.62, "高點 / 低點", "io", sub="/ 非極值")
-cylinder("jdb", 11.25, y3 + 0.12, 0.56, 0.38, "判斷存檔")
-mod("grade", 9.55, y3, 1.3, 0.56, "5 天後對答案", "proc")
-mod("web", 8.45, y2, 2.2, 0.68, "網頁系統", "svc", sub="今日判斷・個股查詢・成績追蹤")
-person(6.95, y2 + 0.04)
-# 模型:C 模型庫 → D 載入模型
-xg = (CX1 + DX0) / 2
-route([(BOXES["mdb"][2], ym + 0.02), (xg, ym + 0.02), (xg, y1), (BOXES["load"][0], y1)])
-label(7.6, y1 + 0.05, "模型")
-route([(BOXES["load"][2], y1), (BOXES["score"][0], y1)])
-route([(11.25, BOXES["score"][1]), (11.25, BOXES["result"][3])])
-route([(BOXES["result"][0], y2), (BOXES["web"][2], y2)])
-label((BOXES["result"][0] + BOXES["web"][2]) / 2, y2 + 0.05, "每日判斷")
-route([(11.25, BOXES["result"][1]), (11.25, BOXES["jdb"][3])])
-route([(BOXES["jdb"][0], y3 + 0.12), (BOXES["grade"][2], y3 + 0.12)])
-route([(BOXES["grade"][0], y3), (8.45, y3), (8.45, BOXES["web"][1])], dashed=True)
-label(8.53, (y3 + BOXES["web"][1]) / 2, "對錯", ha="left", va="center")
-route([(BOXES["user"][2] + 0.06, y2), (BOXES["web"][0], y2)], both=True)
+# ═════ D 判斷管線(只含模型):載入模型 → 打分數 → 高點/低點/非極值 → 判斷存檔 ⇢ 5 天後對答案 ═════
+if MODEL:
+    xl = 8.9
+    if NOGRADE:       # 兩列:載入模型 → AE + OC-SVM 判斷 ↓ 高點/低點/非極值 → 判斷存檔(放在左下,補滿空位)
+        y1, y2 = D_Y1, 0.95
+        mod("load", xl, y1, 1.25, 0.52, "載入模型", "svc")
+        mod("score", xs, y1, 1.72, 0.62, "AE + OC-SVM\n判斷", "proc")
+        mod("result", xs, y2, 1.4, 0.62, "高點 / 低點", "io", sub="/ 非極值")
+        cylinder("jdb", xl, y2, 0.56, 0.38, "判斷存檔")
+        xg = (CX1 + DX0) / 2
+        route([(BOXES["mdb"][2], ym + 0.02), (xg, ym + 0.02), (xg, y1), (BOXES["load"][0], y1)])
+        label(7.3, y1 + 0.05, "模型")
+        route([(BOXES["load"][2], y1), (BOXES["score"][0], y1)])
+        route([(xs, BOXES["score"][1]), (xs, BOXES["result"][3])])
+        route([(BOXES["result"][0], y2), (BOXES["jdb"][2], y2)])
+    elif AE_JUDGE:    # 兩行的「AE + OC-SVM / 判斷」方塊較高,下面兩層跟著往下移
+        y1, y2, y3 = 2.08, 1.27, 0.5
+        mod("load", xl, y1, 1.25, 0.52, "載入模型", "svc")
+        mod("score", xs, y1, 1.72, 0.62, "AE + OC-SVM\n判斷", "proc")
+        mod("result", xs, y2, 1.4, 0.62, "高點 / 低點", "io", sub="/ 非極值")
+    else:
+        y1, y2, y3 = 2.05, 1.3, 0.5
+        mod("load", xl, y1, 1.25, 0.52, "載入模型", "svc")
+        mod("score", xs, y1, 1.25, 0.52, "打分數", "proc")
+        mod("result", xs, y2, 1.4, 0.66, "高點 / 低點", "io", sub="/ 非極值")
+    if not NOGRADE:
+        cylinder("jdb", xs, y3 + 0.1, 0.56, 0.38, "判斷存檔")
+        mod("grade", xl, y3 + 0.1, 1.55, 0.56, "5 天後對答案", "proc")
+        xg = (CX1 + DX0) / 2
+        route([(BOXES["mdb"][2], ym + 0.02), (xg, ym + 0.02), (xg, y1), (BOXES["load"][0], y1)])
+        label(7.3, y1 + 0.05, "模型")
+        route([(BOXES["load"][2], y1), (BOXES["score"][0], y1)])
+        route([(xs, BOXES["score"][1]), (xs, BOXES["result"][3])])
+        route([(xs, BOXES["result"][1]), (xs, BOXES["jdb"][3])])
+        route([(BOXES["jdb"][0], y3 + 0.1), (BOXES["grade"][2], y3 + 0.1)], dashed=True)   # 存檔後,5 天後才對答案
+else:
+    # 原版 D 判斷與服務管線(含網頁系統與使用者)
+    y1, y2, y3 = 2.15, 1.36, 0.55
+    mod("load", 9.55, y1, 1.2, 0.52, "載入模型", "svc")
+    mod("score", xs, y1, 1.2, 0.52, "打分數", "proc")
+    mod("result", xs, y2, 1.22, 0.66, "高點 / 低點", "io", sub="/ 非極值")
+    cylinder("jdb", xs, y3 + 0.12, 0.56, 0.38, "判斷存檔")
+    mod("grade", 9.7, y3, 1.55, 0.56, "5 天後對答案", "proc")
+    xw = 8.65                                     # 網頁系統中心
+    mod("web", xw, y2, 2.65, 0.7, "網頁系統", "svc", sub="今日判斷・個股查詢・成績追蹤", sub_size=12.5)
+    person(6.95, y2 + 0.04)
+    # 模型:C 模型庫 → D 載入模型
+    xg = (CX1 + DX0) / 2
+    route([(BOXES["mdb"][2], ym + 0.02), (xg, ym + 0.02), (xg, y1), (BOXES["load"][0], y1)])
+    label(7.6, y1 + 0.05, "模型")
+    route([(BOXES["load"][2], y1), (BOXES["score"][0], y1)])
+    route([(xs, BOXES["score"][1]), (xs, BOXES["result"][3])])
+    route([(BOXES["result"][0], y2), (BOXES["web"][2], y2)])
+    label((BOXES["result"][0] + BOXES["web"][2]) / 2, y2 + 0.05, "每日判斷", size=FS_LAB - 1)
+    route([(xs, BOXES["result"][1]), (xs, BOXES["jdb"][3])])
+    route([(BOXES["jdb"][0], y3 + 0.12), (BOXES["grade"][2], y3 + 0.12)])
+    route([(BOXES["grade"][0], y3), (xw, y3), (xw, BOXES["web"][1])], dashed=True)
+    label(xw + 0.08, (y3 + BOXES["web"][1]) / 2, "對錯", ha="left", va="center")
+    route([(BOXES["user"][2] + 0.06, y2), (BOXES["web"][0], y2)], both=True)
 
-fig.savefig(os.path.join(OUT, "f_arch_v2.png"), dpi=300, facecolor="white")
+fig.savefig(os.path.join(OUT, NAME), dpi=300, facecolor="white")
 
 
 # ═════ 檢查:箭頭線段不穿過方塊內部(端點接在邊上可以) ═════
