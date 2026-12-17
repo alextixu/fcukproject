@@ -1,5 +1,5 @@
 /* K 線高低點判斷:靜態前端。資料全部來自 data/*.json(每日批次產生)。
-   判斷方法同 final 分支:規則挑候選 → AE + OC-SVM;每檔只有判斷、規則候選、分數(OC-SVM 分數,只用來排序)。推薦範圍和訓練用的股票相同(台灣 200 剔除低波動股);定位為看盤輔助。
+   判斷方法同 final 分支:規則挑候選 → AE + OC-SVM;每檔只有判斷、規則候選;OC-SVM 分數只在內部用來排序,畫面不顯示(2026-11-24 使用者決定)。推薦範圍和訓練用的股票相同(台灣 200 剔除低波動股);定位為看盤輔助。
    版面原則:畫面只放數字、圖和 2–6 字的標籤;說明文字放在提示框(data-tip / title)或「展開看更多」裡。 */
 const D = {shards: {}};
 const LBL = {low: '低點', high: '高點', none: '非極值'};
@@ -53,12 +53,11 @@ function marks(a, kind) {
 }
 const GROUPS = [['new', '剛出現'], ['d12', '1–2 天'], ['d3', '3 天以上']];
 function pickRow(s, i, kind) {
-  const t = [s.days > 0 ? `訊號日 ${md(s.date)}・已 ${s.days} 天${HOLDWORD[kind]}` : '今天判', `連續第 ${s.run} 天`, `分數 ${sc(s.score)}`].join('\n');
+  const t = [s.days > 0 ? `訊號日 ${md(s.date)}・已 ${s.days} 天${HOLDWORD[kind]}` : '今天判', `連續第 ${s.run} 天`].join('\n');
   const m = (s.days > 0 ? `<span class="mark hold">${s.days} 天</span>` : '') + (s.run > 1 ? `<span class="mark">連續 ${s.run} 天</span>` : '');
   return `<div class="pick" onclick="go('stock-${s.code}')"${ttl(t)}><div class="rank">${i + 1}</div>
   <div class="nm">${s.code}<span>${esc(s.name)}</span>${m ? `<div class="marks">${m}</div>` : ''}</div>
-  <div class="spk">${spark(s.spark, MOBILE() ? 60 : 86)}</div>
-  <div class="score">${sc(s.score)}</div></div>`;
+  <div class="spk">${spark(s.spark, MOBILE() ? 60 : 86)}</div></div>`;
 }
 function groupBlock(L, kind, g, label) {
   const items = L.filter(s => s.group === g), top = items.slice(0, 3), rest = items.slice(3);
@@ -66,12 +65,12 @@ function groupBlock(L, kind, g, label) {
   return `<div class="grp"><b>${name}</b><span class="cnt">${items.length}</span></div>
   ${items.length ? top.map((s, i) => pickRow(s, i, kind)).join('') : `<div class="empty">—</div>`}
   ${rest.length ? `<details class="more"><summary>還有 ${rest.length} 檔</summary>
-  <table class="minitable"><tr><th>代號</th><th>名稱</th><th>分數</th><th>連續</th></tr>
-  ${rest.map(s => `<tr onclick="go('stock-${s.code}')" style="cursor:pointer"><td>${s.code}</td><td>${esc(s.name)}</td><td>${sc(s.score)}</td><td>${s.run} 天</td></tr>`).join('')}</table></details>` : ''}`;
+  <table class="minitable"><tr><th>代號</th><th>名稱</th><th>連續</th></tr>
+  ${rest.map(s => `<tr onclick="go('stock-${s.code}')" style="cursor:pointer"><td>${s.code}</td><td>${esc(s.name)}</td><td>${s.run} 天</td></tr>`).join('')}</table></details>` : ''}`;
 }
 function listCard(kind) {
   const L = D.today.lists[kind] || [], isLow = kind === 'low';
-  const t = isLow ? '收盤可能是前後 11 天最低。前幾天判的,只列到今天都還沒跌破那天收盤的;組內依分數排序' : '收盤可能是前後 11 天最高。前幾天判的,只列到今天都還沒漲過那天收盤的;組內依分數排序';
+  const t = isLow ? '收盤可能是前後 11 天最低。前幾天判的,只列到今天都還沒跌破那天收盤的;組內依和過去真的低點的相似程度排序' : '收盤可能是前後 11 天最高。前幾天判的,只列到今天都還沒漲過那天收盤的;組內依和過去真的高點的相似程度排序';
   return `<div class="card"><div class="listhead"${ttl(t)}><span class="dot" style="background:${isLow ? 'var(--low)' : 'var(--high)'}"></span>
   <h2>${isLow ? '判低點' : '判高點'}</h2><span class="cnt">${L.length}</span></div>
   ${GROUPS.map(([g, label]) => groupBlock(L, kind, g, label)).join('')}</div>`;
@@ -89,7 +88,7 @@ function pageToday() {
   </div>
   <div class="grid2">${listCard('low')}${listCard('high')}</div>
   ${more(`「判低點」10 次大約只有 3 次真的是 11 天內的低點,錯的大多是普通日子。判斷之後幾天都沒破底的,越可能是真的低點
-  (真的低點後面 5 天一定不會破底),但等越久也越晚。分數是「和過去真的低點 / 高點有多像」,只用來排序。
+  (真的低點後面 5 天一定不會破底),但等越久也越晚。清單依「和過去真的低點 / 高點有多像」排序。
   這份清單是看盤時的提醒:「這裡可能是近期的高點 / 低點,值得看一下」,買不買由你自己決定。<a href="#findings">看研究發現</a>`, '怎麼看這份清單')}
   ${disc()}`;
 }
@@ -173,12 +172,12 @@ function activeCard(S) {
   for (const k of ['low', 'high']) {
     const a = S.active?.[k];
     if (!a) continue;
-    rows.push(`<tr><td><span class="tag ${tagCls(k)}">判${LBL[k]}</span></td><td>${md(a.date)}</td><td>${sc(a.score)}</td>
+    rows.push(`<tr><td><span class="tag ${tagCls(k)}">判${LBL[k]}</span></td><td>${md(a.date)}</td>
       <td>${a.days === 0 ? '剛出現' : `${a.days} 天${HOLDWORD[k]}`}</td><td>第 ${a.run} 天</td></tr>`);
   }
   if (!rows.length) return '';
   const t = '只列最近 5 個交易日內、到今天都還沒破底(低點)/ 沒創高(高點)的訊號。真的低點後面 5 天一定不會破底,所以等越多天越可能是真的,但也越晚。';
-  return `<div class="card"><h3${ttl(t)}>近 5 天訊號</h3><div class="tblwrap"><table class="tbl"><tr><th>判斷</th><th>訊號日</th><th>分數</th><th>到今天</th><th>連續</th></tr>${rows.join('')}</table></div></div>`;
+  return `<div class="card"><h3${ttl(t)}>近 5 天訊號</h3><div class="tblwrap"><table class="tbl"><tr><th>判斷</th><th>訊號日</th><th>到今天</th><th>連續</th></tr>${rows.join('')}</table></div></div>`;
 }
 async function pageStock(code) {
   const ix = (D.index || []).find(r => r[0] === code);
@@ -195,34 +194,33 @@ async function pageStock(code) {
   if (S.status === 'out') pre = `<div class="warnbox"${tip(`這檔不在${REC()}推薦範圍,判斷照算,僅供參考。回放期間推薦範圍以外股票的判低點命中率 ${pct(outHit?.pct)}(${outHit?.n || 0} 筆)`)}>
     <b>⚠ 推薦範圍外</b>・僅供參考・池外命中 ${pct(outHit?.pct)}</div>`;
   if (S.status === 'lowvol') pre = `<div class="mutebox"${ttl(S.excluded ? `台灣 200 裡每日漲跌幅中位數 < ${D.meta.rules.min_move}% 的股票,研究和訓練都剔除;這類股票的「11 天最低」常常只差一兩檔,判斷沒有參考價值` : '這類股票的「11 天最低」常常只差一兩檔,判斷沒有參考價值')}><b>低波動・判斷不適用</b>・${S.excluded ? '台灣 200 剔除的低波動股' : `漲跌中位數 ${fmt(S.move)}% &lt; ${D.meta.rules.min_move}%`}
-   <details style="margin-top:6px"><summary style="cursor:pointer">看模型輸出</summary><div style="margin-top:6px">今天判${LBL[p]}${P.score != null ? `(分數 ${sc(P.score)})` : ''}。</div></details></div>`;
+   <details style="margin-top:6px"><summary style="cursor:pointer">看模型輸出</summary><div style="margin-top:6px">今天判${LBL[p]}。</div></details></div>`;
   if (S.status === 'halted') pre = `<div class="badbox"${ttl('停牌、處置或資料未更新')}><b>${S.date} 無交易</b>・今天沒有判斷</div>`;
   if (S.status === 'nodata') pre = `<div class="mutebox"><b>資料不足</b>・${(S.bars || []).length ? '至少要 16 個交易日的 K 線' : '還沒有這檔的 K 線'}</div>`;
   const dim = S.status === 'lowvol' ? 'opacity:.45;filter:grayscale(1)' : '';
   const last = S.bars[S.bars.length - 1] || [];
   const icon = p === 'low' ? '↓' : p === 'high' ? '↑' : '–';
   const CW = {low: '收盤是最近 6 天最低', high: '收盤是最近 6 天最高'};
-  const sug = !t.judge ? '今天沒有判斷。' : p === 'low' ? `今天(${md(S.date)})收盤是最近 6 天最低,而且和過去真的低點很像(分數 ${sc(P.score)} &gt; 0),所以判 <b>可能是前後 11 天的最低點</b>。<br><br>
+  const sug = !t.judge ? '今天沒有判斷。' : p === 'low' ? `今天(${md(S.date)})收盤是最近 6 天最低,而且和過去真的低點很像,所以判 <b>可能是前後 11 天的最低點</b>。<br><br>
      「低點」只代表 11 天內最低,不代表之後會漲多少。判低點 10 次大約只有 3 次是真的;接下來幾天沒破底,越可能是真的,但也越晚。`
-    : p === 'high' ? `今天(${md(S.date)})收盤是最近 6 天最高,而且和過去真的高點很像(分數 ${sc(P.score)} &gt; 0),所以判 <b>可能是前後 11 天的最高點</b>。<br><br>
+    : p === 'high' ? `今天(${md(S.date)})收盤是最近 6 天最高,而且和過去真的高點很像,所以判 <b>可能是前後 11 天的最高點</b>。<br><br>
      這個判斷只當提醒:短期可能不宜追高。判高點 10 次大約只有 3 次是真的。`
-    : cand ? `今天${CW[cand]},是${LBL[cand]}候選;但和過去真的${LBL[cand]}不夠像(分數 ${sc(P.score)} ≤ 0),所以判 <b>非極值</b>。`
+    : cand ? `今天${CW[cand]},是${LBL[cand]}候選;但和過去真的${LBL[cand]}不夠像,所以判 <b>非極值</b>。`
     : '今天收盤不是最近 6 天最高、也不是最低,不是候選,直接判 <b>非極值</b>(一般日子)。';
   const R = (D.research?.classification || []).find(r => r.year === '2026') || {};
   const RS = `研究結果 ${TRAIN()} 2026 1–9 月`;
   const past = (S.signals || []).filter(x => x.pred !== 'none').slice().reverse();
   const Y = S.year || {}, yr = Y.year || S.date.slice(0, 4);
-  const pastRow = x => `<tr><td>${md(x.date)}</td><td><span class="tag ${tagCls(x.pred)}">${LBL[x.pred]}</span></td><td>${sc(x.score)}</td>
+  const pastRow = x => `<tr><td>${md(x.date)}</td><td><span class="tag ${tagCls(x.pred)}">${LBL[x.pred]}</span></td>
      <td>${x.truth == null ? '<span class="tag t-wait">待驗證</span>' : x.truth === x.pred ? '<span class="tag t-ok">對</span>' : `<span class="tag t-bad">錯・實為${LBL[x.truth]}</span>`}</td></tr>`;
-  const pastTable = rows => `<div class="tblwrap"><table class="tbl"><tr><th>日期</th><th>判斷</th><th>分數</th><th>結果</th></tr>${rows.map(pastRow).join('')}</table></div>`;
+  const pastTable = rows => `<div class="tblwrap"><table class="tbl"><tr><th>日期</th><th>判斷</th><th>結果</th></tr>${rows.map(pastRow).join('')}</table></div>`;
   const yrow = k => { const r = Y[k] || {}, wait = (r.n || 0) - (r.graded || 0);
     return `<tr><td><span class="tag ${tagCls(k)}">判${LBL[k]}</span></td><td>${r.n || 0} 天${wait ? ` <span class="wait"${ttl('還沒滿 5 個交易日,還沒有答案')}>+${wait} 待驗證</span>` : ''}</td><td>${r.graded ? `${r.hits} 天` : '—'}</td><td class="pctc">${pct(r.pct)}</td></tr>`; };
   const pxTip = S.price === 'actual' ? '實際成交價(未還原);漲跌幅對參考價' : '還原價(把除權息補回去);這檔抓不到未還原價';
   const tile = (label, v, t) => `<div class="tile"${tip(t)}><div class="lbl">${label}</div><div class="kpi">${v}</div></div>`;
-  const vtip = p === 'none' ? '' : [`分數 ${sc(P.score)}(和過去真的${LBL[p]}有多像)`].join('\n');
   const steps = [
     ['規則候選', cand ? `<span class="tag ${tagCls(cand)}">${LBL[cand]}候選</span>` : '<span class="tag t-none">不是候選</span>', cand ? CW[cand] : '收盤不是最近 6 天最高或最低'],
-    ['分數', cand ? `<b>${sc(P.score)}</b>` : '—', cand ? (P.score > 0 ? '> 0:像過去真的' + LBL[cand] : '≤ 0:不夠像,改判非極值') : '不是候選,不打分數'],
+    ['像不像', cand ? (P.score > 0 ? `<span class="tag ${tagCls(cand)}">像</span>` : '<span class="tag t-none">不夠像</span>') : '—', cand ? (P.score > 0 ? '像過去真的' + LBL[cand] : '和過去真的' + LBL[cand] + '不夠像,改判非極值') : '不是候選,不用比'],
     ['判斷', `<span class="tag ${tagCls(p)}">${LBL[p]}</span>`, '']];
   return `<h1 class="pt">個股查詢</h1>${searchBox()}
   <div class="vstack">
@@ -233,9 +231,8 @@ async function pageStock(code) {
   ${t.judge ? `<div class="grid2" style="${dim}">
    <div class="card"><div class="verdict"><div class="vicon" style="background:${p === 'low' ? 'var(--low-bg)' : p === 'high' ? 'var(--high-bg)' : 'var(--mute-bg)'};color:${p === 'low' ? 'var(--low)' : p === 'high' ? 'var(--high)' : 'var(--ink3)'}">${icon}</div>
      <div><div class="vtitle">${p === 'none' ? '非極值・一般日子' : '可能是' + LBL[p]}</div>
-     ${p !== 'none' ? `<div class="vscore"${tip(vtip)}>分數 ${sc(P.score)}</div>` : ''}
      ${p !== 'none' ? marks(S.active?.[p], p) : ''}</div></div>
-     <h3 style="margin-top:16px"${ttl('收盤後先用規則挑候選,再看今天的 6 根 K 線像不像過去真的高點 / 低點。分數是 OC-SVM 的分數,越大越像,只用來排序。')}>${md(S.date)} 的判斷</h3>
+     <h3 style="margin-top:16px"${ttl('收盤後先用規則挑候選,再看今天的 6 根 K 線像不像過去真的高點 / 低點。')}>${md(S.date)} 的判斷</h3>
      <table class="tbl jtable">${steps.map(([a, b, c]) => `<tr><td>${a}</td><td>${b}</td><td class="jn">${c}</td></tr>`).join('')}</table>
      ${more(sug, '怎麼解讀')}</div>
    <div class="card"><h3${ttl(`這檔 ${yr} 年每天的判斷,5 個交易日後對答案(回放 + 實際追蹤)`)}>${yr} 成績</h3>
@@ -277,7 +274,7 @@ function pageTrack() {
   const sub = `${REC()}每天的判斷當天就存檔,不會事後修改;5 個交易日後自動對答案。資料 ${dates.first || ''} ~ ${dates.last || ''},已對答案 ${dates.n_graded || 0} 天${dates.live_start ? `,${dates.live_start} 起為實際追蹤` : ',目前都是回放'}。回放 = 上線前用同一個模型逐日產生。`;
   return `<div class="row pt"><h1${ttl(sub)}>成績追蹤</h1><div class="sp"></div>${seg(TK, [['low', '判低點'], ['high', '判高點']], 'TK')}</div>
   <div class="grid4 k2" style="margin-bottom:16px">
-   ${stat('近 20 天・前 3', pct(T.top_20?.pct), `每天分數最高的 3 檔,${n(T.top_20)}`)}${stat('近 60 天・前 3', pct(T.top_60?.pct), `每天分數最高的 3 檔,${n(T.top_60)}`)}
+   ${stat('近 20 天・前 3', pct(T.top_20?.pct), `每天最像過去真的${LBL[TK]}的 3 檔,${n(T.top_20)}`)}${stat('近 60 天・前 3', pct(T.top_60?.pct), `每天最像過去真的${LBL[TK]}的 3 檔,${n(T.top_60)}`)}
    ${stat(`${T.all_ytd?.year || ''} 全部`, pct(T.all_ytd?.pct), `全部判斷,${n(T.all_ytd)}\n研究結果 ${TRAIN()} 2026 1–9 月 ${pct(TK === 'low' ? R.prec_low : R.prec_high)}`)}
    ${stat('隨機猜中', pct(T.base_rate?.pct), `隨便挑一天剛好是${LBL[TK]}(${REC()}、已對答案的日子)`)}
   </div>
@@ -287,7 +284,7 @@ function pageTrack() {
    <div class="card"><h3${ttl(`推薦範圍(${REC()})和範圍外的其他上市、上櫃股票與 ETF 比較;範圍外的判斷照算,可在個股查詢看`)}>推薦範圍內外</h3><table class="tbl rtable"><tr><th>股票</th><th>命中率</th><th>對 / 判斷</th></tr>
     <tr><td>${REC()}</td><td>${pct(T.all?.pct)}</td><td>${T.all ? `${T.all.hits} / ${T.all.n}` : '—'}</td></tr>
     <tr><td>推薦範圍外</td><td>${pct(T.out_pool?.pct)}</td><td>${T.out_pool ? `${T.out_pool.hits} / ${T.out_pool.n}` : '—'}</td></tr></table></div></div>
-  <div class="card"><h3${ttl('每天判' + LBL[TK] + '裡分數最高的 3 檔')}>每日明細・前 3 檔</h3>${dailyTable(daily.slice(0, 10))}
+  <div class="card"><h3${ttl('每天判' + LBL[TK] + '裡最像過去真的' + LBL[TK] + '的 3 檔')}>每日明細・前 3 檔</h3>${dailyTable(daily.slice(0, 10))}
    ${daily.length > 10 ? `<details class="more"><summary>還有 ${daily.length - 10} 天</summary>${dailyTable(daily.slice(10))}</details>` : ''}</div>
   ${disc()}`;
 }
@@ -305,7 +302,7 @@ function pageFindings() {
   const T = F.trade || {};
   const uses = [['看盤時的提醒,不是交易訊號', '它告訴你「這裡可能是近期低點 / 高點,值得看一下」,買不買由你自己決定。'],
     ['看「已幾天沒破底 / 沒創高」', '真的低點後面 5 天一定不會破底(高點不會創高),所以天數越多越可能是真的轉折,但也越晚。'],
-    ['分數只用來排序', '分數是和過去真的高點 / 低點有多像,不能當成會對的比例。'],
+    ['排在前面不代表會對', '清單依和過去真的高點 / 低點有多像排序,不能當成會對的比例。'],
     ['5 天後對答案', '每天的判斷都會存檔,5 個交易日後在<a href="#track">成績追蹤</a>看對了多少。']];
   return `<h1 class="pt">研究發現</h1>
   <div class="vstack">
@@ -334,7 +331,7 @@ function pageAbout() {
   const mi = D.meta.model || {};
   const yrs = a => (a || []).map(d => d.slice(0, 4)).filter((v, i, s) => s.indexOf(v) === i).join('–');
   const faq = [['判低點就會漲嗎?', '不一定。低點只代表 11 天內最低,之後可能只是小反彈。'],
-    ['分數是什麼?', 'OC-SVM 的分數。大於 0 代表今天的 K 線落在模型學過的真高點(低點)範圍內,才會判高點(低點);越大越像,只用來排序,不能當成會對的比例。'],
+    ['清單怎麼排序?', '今天的 K 線落在模型學過的真高點(低點)範圍內,才會判高點(低點);清單依像的程度排序,越像排越前面,不能當成會對的比例。'],
     ['為什麼盤中查到的是昨天的判斷?', '判斷要用收盤價,每天 18:00 左右更新。'],
     ['價格和看盤軟體一樣嗎?', '畫面上的收盤、K 線是實際成交價(未還原),漲跌幅和看盤軟體一樣對參考價。模型判斷用的是還原價(把除權息補回去),和訓練時一致。股票分割後,分割前的價格會照比例換算。'],
     ['為什麼有些股票顯示「不適用」?', `每日漲跌幅中位數低於 ${D.meta.rules.min_move}% 的股票(包括台灣 200 裡被剔除的低波動股),高低點常常只差一兩檔,判斷沒有參考價值。`],
@@ -348,10 +345,10 @@ function pageAbout() {
   <div class="card"><h2>判斷三步驟</h2><div class="steps">
    <div class="step"><b>1. 規則挑候選</b><span>最近 6 天最高 / 最低</span></div>
    <div class="step"><b>2. 看 6 根 K 線</b><span>29 個數字</span></div>
-   <div class="step"><b>3. 像不像過去的高 / 低點</b><span>AE + OC-SVM・分數 &gt; 0 才判</span></div></div>
+   <div class="step"><b>3. 像不像過去的高 / 低點</b><span>AE + OC-SVM・夠像才判</span></div></div>
    ${more(`<p><b>1.</b> 今天收盤是最近 6 天(今天和前 5 天)最高 → 高點候選;最低 → 低點候選。不是候選的一律判非極值。真的高低點幾乎都在候選裡;判高點一定是高點候選、判低點一定是低點候選,所以高低點不會互相判反。</p>
    <p><b>2.</b> 今天和前 5 天的開高低收(除以今天收盤)和成交量(除以 10 日均量),共 29 個數字。</p>
-   <p><b>3.</b> 高點、低點各一組:AE 把 29 個數字壓成 16 個,OC-SVM 只學過去「真的」高點(低點)長什麼樣子。候選落在 OC-SVM 的範圍內(分數 &gt; 0)才判高點(低點),否則改判非極值。分數越大越像,只用來排序。</p>
+   <p><b>3.</b> 高點、低點各一組:AE 把 29 個數字壓成 16 個,OC-SVM 只學過去「真的」高點(低點)長什麼樣子。候選落在 OC-SVM 的範圍內才判高點(低點),否則改判非極值。越像的排越前面,只用來排序。</p>
    <p>訓練:${esc(TRAIN())} ${mi.n_pool || ''} 檔一起訓練一組模型。判哪一年就用前 4 年訓練,${mi.year} 年用 ${yrs(mi.train)},訓練期最後 5 個交易日剔除;標籤門檻 ${D.meta.profile?.train_min_amp || 0}%,種子 ${mi.seed}。每年 1 月第 6 個交易日後自動重訓。</p>
    <p>推薦範圍:和訓練用的股票相同,${esc(REC())} ${mi.n_pool || ''} 檔;今日判斷、成績追蹤只看這些。台灣 200 裡被剔除的低波動股標「不適用」,其他上市、上櫃股票與 ETF 可以查,標「推薦範圍外」。</p>`)}</div>
   <div class="card"><h2${ttl(`研究結果,${TRAIN()}。錯的都是和非極值混淆,高點和低點沒有互相判錯。`)}>歷史命中率</h2><div class="tblwrap"><table class="tbl">
